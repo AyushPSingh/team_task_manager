@@ -18,18 +18,21 @@ function $(id) { return document.getElementById(id); }
 
 function showAlert(msg, type = 'error') {
   const el = $('authAlert');
-  el.innerHTML = `<div class="alert alert-${type}">${msg}</div>`;
-  setTimeout(() => el.innerHTML = '', 4000);
+  el.innerHTML = `<div class="alert alert-${type}">
+    <span>${type === 'error' ? '⚠️' : '✅'}</span>
+    <span>${msg}</span>
+  </div>`;
+  setTimeout(() => el.innerHTML = '', 5000);
 }
 
 // ===== AUTH =====
 function toggleAuthMode() {
   isLogin = !isLogin;
   $('authTitle').textContent = isLogin ? 'Welcome Back' : 'Create Account';
-  $('authSubtitle').textContent = isLogin ? 'Sign in to your account' : 'Sign up to get started';
-  $('authBtn').textContent = isLogin ? 'Sign In' : 'Sign Up';
-  $('authSwitchText').textContent = isLogin ? "Don't have an account? " : 'Already have an account? ';
-  $('authSwitchLink').textContent = isLogin ? 'Sign Up' : 'Sign In';
+  $('authSubtitle').textContent = isLogin ? 'Sign in to access your dashboard' : 'Join TaskFlow to manage your team';
+  $('authBtn').textContent = isLogin ? 'Sign In' : 'Create Account';
+  $('authSwitchText').textContent = isLogin ? "Don't have an account?" : 'Already have an account?';
+  $('authSwitchLink').textContent = isLogin ? 'Create Account' : 'Sign In';
   $('nameGroup').classList.toggle('hidden', isLogin);
   $('roleGroup').classList.toggle('hidden', isLogin);
 }
@@ -42,14 +45,14 @@ $('authForm').addEventListener('submit', async (e) => {
   if (isLogin) {
     const data = await api('/api/auth/login', { method: 'POST', body: JSON.stringify({ email, password }) });
     if (data.token) { saveLogin(data); }
-    else showAlert(data.message || 'Login failed');
+    else showAlert(data.message || 'Login failed. Check credentials.');
   } else {
     const name = $('nameInput').value.trim();
     const role = $('roleInput').value;
-    if (!name) return showAlert('Name is required');
+    if (!name) return showAlert('Full Name is required');
     const data = await api('/api/auth/signup', { method: 'POST', body: JSON.stringify({ name, email, password, role }) });
     if (data.token) { saveLogin(data); }
-    else showAlert(data.message || 'Signup failed');
+    else showAlert(data.message || 'Signup failed. Email may already be in use.');
   }
 });
 
@@ -76,7 +79,6 @@ function enterApp() {
   $('userRole').textContent = user.role;
   $('userAvatar').textContent = user.name.charAt(0).toUpperCase();
 
-  // Hide admin-only buttons for members
   if (user.role !== 'admin') {
     $('addProjectBtn').classList.add('hidden');
   } else {
@@ -108,68 +110,106 @@ function showPage(page) {
 async function loadDashboard() {
   const stats = await api('/api/tasks/dashboard');
   $('statsGrid').innerHTML = `
-    <div class="stat-card purple"><div class="stat-number">${stats.total}</div><div class="stat-label">Total Tasks</div></div>
-    <div class="stat-card blue"><div class="stat-number">${stats.todo}</div><div class="stat-label">To Do</div></div>
-    <div class="stat-card yellow"><div class="stat-number">${stats.inProgress}</div><div class="stat-label">In Progress</div></div>
-    <div class="stat-card green"><div class="stat-number">${stats.done}</div><div class="stat-label">Completed</div></div>
-    <div class="stat-card red"><div class="stat-number">${stats.overdue}</div><div class="stat-label">Overdue</div></div>
+    <div class="stat-card primary"><span class="stat-value">${stats.total || 0}</span><span class="stat-label">Total Tasks</span></div>
+    <div class="stat-card yellow"><span class="stat-value">${stats.inProgress || 0}</span><span class="stat-label">In Progress</span></div>
+    <div class="stat-card green"><span class="stat-value">${stats.done || 0}</span><span class="stat-label">Completed</span></div>
+    <div class="stat-card red"><span class="stat-value">${stats.overdue || 0}</span><span class="stat-label">Overdue</span></div>
   `;
 
   const tasks = await api('/api/tasks');
-  const recent = tasks.slice(0, 5);
+  const recent = tasks.slice(0, 8);
+  
   if (recent.length === 0) {
-    $('recentTasks').innerHTML = '<div class="empty-state"><p>No tasks yet. Create your first task!</p></div>';
+    $('recentTasks').innerHTML = `
+      <div class="empty-state">
+        <span class="empty-state-icon">📝</span>
+        <h3>No tasks yet</h3>
+        <p>Your team's tasks will appear here once created.</p>
+        <button class="btn btn-primary" onclick="openTaskModal()">Create first task</button>
+      </div>
+    `;
   } else {
-    $('recentTasks').innerHTML = `<table><thead><tr><th>Task</th><th>Project</th><th>Status</th><th>Priority</th><th>Due</th></tr></thead><tbody>` +
-      recent.map(t => `<tr>
-        <td>${t.title}</td>
-        <td>${t.project?.name || '-'}</td>
-        <td><span class="badge badge-${t.status}">${t.status}</span></td>
-        <td><span class="badge badge-${t.priority}">${t.priority}</span></td>
-        <td>${t.dueDate ? new Date(t.dueDate).toLocaleDateString() : '-'}</td>
-      </tr>`).join('') + '</tbody></table>';
+    $('recentTasks').innerHTML = `
+      <div style="overflow-x:auto">
+        <div class="task-row" style="font-weight:700; color:var(--text2); font-size:12px; text-transform:uppercase; border-bottom:2px solid var(--border)">
+          <span>Task Details</span>
+          <span>Project</span>
+          <span>Assigned</span>
+          <span>Status</span>
+          <span>Priority</span>
+          <span>Actions</span>
+        </div>
+        ${recent.map(t => renderTaskRow(t)).join('')}
+      </div>
+    `;
   }
+}
+
+function renderTaskRow(t) {
+  const overdue = t.dueDate && new Date(t.dueDate) < new Date() && t.status !== 'done';
+  return `
+    <div class="task-row">
+      <div class="task-info">
+        <span class="title">${t.title}</span>
+        ${t.dueDate ? `<span style="font-size:11px; ${overdue ? 'color:var(--red)' : 'color:var(--text2)'}">📅 ${new Date(t.dueDate).toLocaleDateString()}</span>` : ''}
+      </div>
+      <span class="p-desc" style="margin-bottom:0">${t.project?.name || '-'}</span>
+      <span class="p-desc" style="margin-bottom:0">${t.assignedTo?.name || 'Unassigned'}</span>
+      <div><span class="badge badge-${t.status}"><span class="badge-dot" style="background:currentColor"></span>${t.status}</span></div>
+      <div><span class="badge badge-${t.priority}">${t.priority}</span></div>
+      <div class="action-btns">
+        <button class="action-btn" onclick="editTask('${t._id}')">✏️</button>
+        <button class="action-btn delete" onclick="deleteTask('${t._id}')">🗑️</button>
+      </div>
+    </div>
+  `;
 }
 
 // ===== PROJECTS =====
 async function loadProjects() {
   allProjects = await api('/api/projects');
   if (allProjects.length === 0) {
-    $('projectsList').innerHTML = '<div class="empty-state"><p>No projects yet.</p></div>';
+    $('projectsList').innerHTML = `
+      <div class="empty-state" style="grid-column: 1 / -1">
+        <span class="empty-state-icon">📁</span>
+        <h3>No projects found</h3>
+        <p>Create your first project to start organizing tasks.</p>
+        ${user.role === 'admin' ? '<button class="btn btn-primary" onclick="openProjectModal()">New Project</button>' : ''}
+      </div>
+    `;
     return;
   }
   $('projectsList').innerHTML = allProjects.map(p => `
-    <div class="card">
-      <div class="card-header">
-        <h3>${p.name}</h3>
-        ${user.role === 'admin' ? `<div class="action-btns">
-          <button class="action-btn" onclick="editProject('${p._id}')">✏️ Edit</button>
-          <button class="action-btn delete" onclick="deleteProject('${p._id}')">🗑️ Delete</button>
-        </div>` : ''}
-      </div>
-      <p style="color:var(--text2);font-size:14px;margin-bottom:12px">${p.description || 'No description'}</p>
-      <div style="font-size:13px;color:var(--text2)">
-        <span>Owner: ${p.owner?.name || '-'}</span> · 
-        <span>Members: ${p.members?.map(m => m.name).join(', ') || 'None'}</span>
+    <div class="project-card">
+      <div class="p-name">${p.name}</div>
+      <div class="p-desc">${p.description || 'No description provided for this project.'}</div>
+      <div class="project-footer">
+        <div class="project-meta">
+          <span>👥 ${p.members?.length || 0} Members</span>
+        </div>
+        ${user.role === 'admin' ? `
+          <div class="action-btns">
+            <button class="action-btn" onclick="editProject('${p._id}')">✏️ Edit</button>
+            <button class="action-btn delete" onclick="deleteProject('${p._id}')">🗑️</button>
+          </div>
+        ` : ''}
       </div>
     </div>
   `).join('');
 
-  // Update filter dropdown
   $('filterProject').innerHTML = '<option value="">All Projects</option>' +
     allProjects.map(p => `<option value="${p._id}">${p.name}</option>`).join('');
 }
 
 function openProjectModal(editId) {
   $('projEditId').value = editId || '';
-  $('projectModalTitle').textContent = editId ? 'Edit Project' : 'New Project';
+  $('projectModalTitle').textContent = editId ? 'Edit Project' : 'Create New Project';
   $('projName').value = '';
   $('projDesc').value = '';
 
-  // Populate members checkboxes
   $('projMembers').innerHTML = allUsers.filter(u => u._id !== user._id).map(u =>
-    `<label class="checkbox-item"><input type="checkbox" value="${u._id}"> ${u.name} (${u.role})</label>`
-  ).join('') || '<p style="padding:8px;color:var(--text2);font-size:13px">No other users yet</p>';
+    `<label class="checkbox-tag"><input type="checkbox" value="${u._id}"> <span>${u.name}</span></label>`
+  ).join('') || '<p style="color:var(--text2);font-size:13px">Invite team members to your app first!</p>';
 
   if (editId) {
     const p = allProjects.find(x => x._id === editId);
@@ -182,16 +222,7 @@ function openProjectModal(editId) {
       });
     }
   }
-
   $('projectModal').classList.remove('hidden');
-}
-
-function editProject(id) { openProjectModal(id); }
-
-async function deleteProject(id) {
-  if (!confirm('Delete this project and all its tasks?')) return;
-  await api(`/api/projects/${id}`, { method: 'DELETE' });
-  loadProjects();
 }
 
 $('projectForm').addEventListener('submit', async (e) => {
@@ -200,15 +231,24 @@ $('projectForm').addEventListener('submit', async (e) => {
   const body = { name: $('projName').value, description: $('projDesc').value, members };
   const editId = $('projEditId').value;
 
-  if (editId) {
-    await api(`/api/projects/${editId}`, { method: 'PUT', body: JSON.stringify(body) });
+  const res = await api(editId ? `/api/projects/${editId}` : '/api/projects', { 
+    method: editId ? 'PUT' : 'POST', 
+    body: JSON.stringify(body) 
+  });
+  
+  if (res._id) {
+    closeModal('projectModal');
+    loadProjects();
   } else {
-    await api('/api/projects', { method: 'POST', body: JSON.stringify(body) });
+    showAlert(res.message);
   }
-
-  closeModal('projectModal');
-  loadProjects();
 });
+
+async function deleteProject(id) {
+  if (!confirm('Warning: Deleting this project will also delete all its tasks. Proceed?')) return;
+  await api(`/api/projects/${id}`, { method: 'DELETE' });
+  loadProjects();
+}
 
 // ===== TASKS =====
 async function loadTasks() {
@@ -220,42 +260,45 @@ async function loadTasks() {
 
   const tasks = await api(url);
   if (tasks.length === 0) {
-    $('tasksList').innerHTML = '<div class="empty-state"><p>No tasks found.</p></div>';
+    $('tasksList').innerHTML = `
+      <div class="empty-state">
+        <span class="empty-state-icon">✅</span>
+        <h3>No tasks found</h3>
+        <p>Try changing your filters or create a new task.</p>
+      </div>
+    `;
     return;
   }
 
-  $('tasksList').innerHTML = `<div class="card"><table><thead><tr><th>Task</th><th>Project</th><th>Assigned To</th><th>Status</th><th>Priority</th><th>Due</th><th>Actions</th></tr></thead><tbody>` +
-    tasks.map(t => {
-      const overdue = t.dueDate && new Date(t.dueDate) < new Date() && t.status !== 'done';
-      return `<tr>
-        <td>${t.title}</td>
-        <td>${t.project?.name || '-'}</td>
-        <td>${t.assignedTo?.name || '-'}</td>
-        <td><span class="badge badge-${t.status}">${t.status}</span></td>
-        <td><span class="badge badge-${t.priority}">${t.priority}</span></td>
-        <td style="${overdue ? 'color:var(--red)' : ''}">${t.dueDate ? new Date(t.dueDate).toLocaleDateString() : '-'} ${overdue ? '⚠️' : ''}</td>
-        <td><div class="action-btns">
-          <button class="action-btn" onclick="editTask('${t._id}')">✏️</button>
-          <button class="action-btn delete" onclick="deleteTask('${t._id}')">🗑️</button>
-        </div></td>
-      </tr>`;
-    }).join('') + '</tbody></table></div>';
-
-  // Update project filter
-  $('filterProject').innerHTML = '<option value="">All Projects</option>' +
-    allProjects.map(p => `<option value="${p._id}" ${p._id === proj ? 'selected' : ''}>${p.name}</option>`).join('');
+  $('tasksList').innerHTML = `
+    <div style="overflow-x:auto">
+      <div class="task-row" style="font-weight:700; color:var(--text2); font-size:12px; text-transform:uppercase; border-bottom:2px solid var(--border)">
+        <span>Task Details</span>
+        <span>Project</span>
+        <span>Assigned</span>
+        <span>Status</span>
+        <span>Priority</span>
+        <span>Actions</span>
+      </div>
+      ${tasks.map(t => renderTaskRow(t)).join('')}
+    </div>
+  `;
 }
 
 async function openTaskModal(editId) {
+  if (allProjects.length === 0) {
+    showAlert('You need to create a Project first!');
+    return showPage('projects');
+  }
+
   $('taskEditId').value = editId || '';
-  $('taskModalTitle').textContent = editId ? 'Edit Task' : 'New Task';
+  $('taskModalTitle').textContent = editId ? 'Edit Task' : 'Create New Task';
   $('taskTitle').value = '';
   $('taskDesc').value = '';
   $('taskPriority').value = 'medium';
   $('taskStatus').value = 'todo';
   $('taskDue').value = '';
 
-  // Populate dropdowns
   $('taskProject').innerHTML = allProjects.map(p => `<option value="${p._id}">${p.name}</option>`).join('');
   $('taskAssign').innerHTML = '<option value="">Unassigned</option>' +
     allUsers.map(u => `<option value="${u._id}">${u.name}</option>`).join('');
@@ -273,16 +316,7 @@ async function openTaskModal(editId) {
       $('taskDue').value = t.dueDate ? t.dueDate.split('T')[0] : '';
     }
   }
-
   $('taskModal').classList.remove('hidden');
-}
-
-function editTask(id) { openTaskModal(id); }
-
-async function deleteTask(id) {
-  if (!confirm('Delete this task?')) return;
-  await api(`/api/tasks/${id}`, { method: 'DELETE' });
-  loadTasks();
 }
 
 $('taskForm').addEventListener('submit', async (e) => {
@@ -298,24 +332,66 @@ $('taskForm').addEventListener('submit', async (e) => {
   };
   const editId = $('taskEditId').value;
 
-  if (editId) {
-    await api(`/api/tasks/${editId}`, { method: 'PUT', body: JSON.stringify(body) });
+  const res = await api(editId ? `/api/tasks/${editId}` : '/api/tasks', { 
+    method: editId ? 'PUT' : 'POST', 
+    body: JSON.stringify(body) 
+  });
+
+  if (res._id) {
+    closeModal('taskModal');
+    loadTasks();
+    if ($('dashboardPage').classList.contains('hidden') === false) loadDashboard();
   } else {
-    await api('/api/tasks', { method: 'POST', body: JSON.stringify(body) });
+    showAlert(res.message);
+  }
+});
+
+async function deleteTask(id) {
+  if (!confirm('Delete this task forever?')) return;
+  await api(`/api/tasks/${id}`, { method: 'DELETE' });
+  loadTasks();
+  if ($('dashboardPage').classList.contains('hidden') === false) loadDashboard();
+}
+
+// ===== DEMO DATA SEEDER =====
+async function seedDemoData() {
+  if (allProjects.length > 0) {
+    if (!confirm('This will add more sample projects and tasks. Continue?')) return;
+  }
+  
+  // 1. Create a Project
+  const p1 = await api('/api/projects', { method: 'POST', body: JSON.stringify({ 
+    name: 'Website Redesign 🎨', 
+    description: 'Modernizing our core platform UI/UX for 2024.' 
+  }) });
+
+  const p2 = await api('/api/projects', { method: 'POST', body: JSON.stringify({ 
+    name: 'Marketing Campaign 🚀', 
+    description: 'Quarterly growth initiatives and ad campaigns.' 
+  }) });
+
+  if (p1._id) {
+    // 2. Create Tasks for P1
+    await api('/api/tasks', { method: 'POST', body: JSON.stringify({
+      title: 'Design Hero Section', project: p1._id, priority: 'high', status: 'done'
+    }) });
+    await api('/api/tasks', { method: 'POST', body: JSON.stringify({
+      title: 'Implement Dark Mode', project: p1._id, priority: 'medium', status: 'in-progress'
+    }) });
+    await api('/api/tasks', { method: 'POST', body: JSON.stringify({
+      title: 'Fix Mobile Navigation', project: p1._id, priority: 'high', status: 'todo', dueDate: '2024-12-01'
+    }) });
   }
 
-  closeModal('taskModal');
-  loadTasks();
-});
+  showAlert('Demo data generated!', 'success');
+  loadAllData();
+}
 
 // ===== MODALS =====
 function closeModal(id) { $(id).classList.add('hidden'); }
 
-// Close modal on backdrop click
 document.querySelectorAll('.modal-backdrop').forEach(el => {
-  el.addEventListener('click', (e) => {
-    if (e.target === el) el.classList.add('hidden');
-  });
+  el.addEventListener('click', (e) => { if (e.target === el) el.classList.add('hidden'); });
 });
 
 // ===== INIT =====
